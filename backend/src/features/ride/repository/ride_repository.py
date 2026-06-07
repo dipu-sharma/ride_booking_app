@@ -20,3 +20,9 @@ class RideRepository(BaseRepository[Ride]):
             )
         )
         return result.scalars().all()
+
+    async def get_available_rides(self) -> List[Ride]:
+        result = await self.db.execute(
+            select(Ride).where(Ride.status == RideStatus.REQUESTED)
+        )
+        return result.scalars().all()

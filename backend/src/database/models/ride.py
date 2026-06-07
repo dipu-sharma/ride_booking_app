@@ -29,6 +29,7 @@ class Ride(Base):
     
     status = Column(Enum(RideStatus), default=RideStatus.REQUESTED)
     fare = Column(Float, nullable=True)
+    otp = Column(String, nullable=True)
     
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
     started_at = Column(DateTime, nullable=True)

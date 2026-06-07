@@ -24,6 +24,7 @@ class RideResponse(RideBase):
     driver_id: Optional[int] = None
     status: RideStatus
     fare: Optional[float] = None
+    otp: Optional[str] = None
     created_at: datetime
     started_at: Optional[datetime] = None
     completed_at: Optional[datetime] = None

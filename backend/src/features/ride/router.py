@@ -25,12 +25,32 @@ async def accept_ride(
 ):
     return await RideService(db).accept_ride(ride_id, driver_id)
 
+from pydantic import BaseModel
+class RideStartRequest(BaseModel):
+    otp: str
+
+@router.post("/{ride_id}/start", response_model=RideResponse)
+async def start_ride(
+    ride_id: int,
+    request: RideStartRequest,
+    driver_id: int = Depends(get_current_user_id),
+    db: AsyncSession = Depends(get_db)
+):
+    return await RideService(db).start_ride(ride_id, driver_id, request.otp)
+
 @router.post("/{ride_id}/complete", response_model=RideResponse)
 async def complete_ride(
     ride_id: int,
     db: AsyncSession = Depends(get_db)
 ):
     return await RideService(db).complete_ride(ride_id)
+
+@router.get("/available-for-driver", response_model=List[RideResponse])
+async def get_available_rides(
+    driver_id: int = Depends(get_current_user_id),
+    db: AsyncSession = Depends(get_db)
+):
+    return await RideService(db).get_available_rides_for_driver(driver_id)
 
 @router.get("/{ride_id}", response_model=RideResponse)
 async def get_ride(

@@ -35,6 +35,50 @@
             </div>
           </div>
         </div>
+
+        <!-- Active Ride Card -->
+        <div v-if="activeRide" class="bg-indigo-600 p-8 rounded-[40px] text-white shadow-2xl shadow-indigo-200">
+          <h3 class="text-xl font-black mb-4 italic">Active Trip</h3>
+          <div class="space-y-4">
+            <div class="bg-white/10 p-4 rounded-2xl">
+              <p class="text-indigo-200 text-[10px] font-black uppercase tracking-widest mb-1">Pickup</p>
+              <p class="text-sm font-bold">{{ activeRide.pickup_address }}</p>
+            </div>
+            <div class="bg-white/10 p-4 rounded-2xl">
+              <p class="text-indigo-200 text-[10px] font-black uppercase tracking-widest mb-1">Destination</p>
+              <p class="text-sm font-bold">{{ activeRide.dropoff_address }}</p>
+            </div>
+
+            <!-- OTP Verification -->
+            <div v-if="activeRide.status === 'accepted'" class="bg-white p-6 rounded-3xl mt-6 shadow-xl">
+              <p class="text-slate-900 font-black mb-4">Verify Rider OTP</p>
+              <div class="flex gap-3">
+                <input 
+                  v-model="otp" 
+                  type="text" 
+                  placeholder="Enter 4-digit OTP" 
+                  class="flex-1 bg-slate-50 border-none rounded-xl px-4 py-3 text-slate-900 font-bold focus:ring-2 focus:ring-indigo-600"
+                />
+                <button 
+                  @click="start_ride_btn" 
+                  class="bg-indigo-600 text-white px-6 py-3 rounded-xl font-black hover:bg-indigo-700 transition-colors"
+                >
+                  Verify
+                </button>
+              </div>
+            </div>
+
+            <!-- Complete Ride -->
+            <div v-if="activeRide.status === 'in_progress'" class="mt-6">
+              <button 
+                @click="completeRide" 
+                class="w-full bg-white text-indigo-600 py-4 rounded-3xl font-black text-lg hover:bg-indigo-50 transition-all shadow-xl"
+              >
+                Complete Trip
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
 
       <!-- Center/Right: Map -->
@@ -100,50 +144,80 @@ const setupWebSocket = () => {
     }
   };
 };
-
-const toggleStatus = () => {
-  if (isOnline.value) {
-    startLocationTracking();
-  } else {
-    stopLocationTracking();
-  }
-};
-
-let watchId = null;
-const startLocationTracking = () => {
-  if (navigator.geolocation) {
-    watchId = navigator.geolocation.watchPosition((pos) => {
-      const { latitude, longitude } = pos.coords;
-      
-      // Update local marker
-      if (marker) marker.setLatLng([latitude, longitude]);
-      map.setView([latitude, longitude]);
-
-      // Send to server via WebSocket
-      if (socket && socket.readyState === WebSocket.OPEN) {
-        socket.send(JSON.stringify({
-          type: 'location_update',
-          lat: latitude,
-          lng: longitude,
-          rider_id: activeRide.value?.rider_id // Sync with rider if on a trip
-        }));
-      }
+const toggleStatus = async () => {
+  const config = useRuntimeConfig();
+  try {
+    // 1. Sync status with Backend
+    await $fetch(`${config.public.apiBase}/api/v1/users/driver/status`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${authStore.token}` },
+      body: { is_available: isOnline.value }
     });
+
+    // 2. Manage Tracking
+    if (isOnline.value) {
+      if (!socket || socket.readyState !== WebSocket.OPEN) setupWebSocket();
+      startLocationTracking();
+    } else {
+      stopLocationTracking();
+      // Optional: Close socket when offline to save resources
+      // if (socket) socket.close();
+    }
+  } catch (e) {
+    isOnline.value = !isOnline.value; // Revert on failure
+    console.error("Failed to update status", e);
   }
 };
 
-const stopLocationTracking = () => {
-  if (watchId) navigator.geolocation.clearWatch(watchId);
+const otp = ref('');
+const startRide = async () => {
+  const config = useRuntimeConfig();
+  try {
+    const data = await $fetch(`${config.public.apiBase}/api/v1/rides/${activeRide.value.id}/start`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${authStore.token}` },
+      body: { otp: otp.value }
+    });
+    activeRide.value = data;
+    otp.value = '';
+    alert("Ride started! Drive safely.");
+  } catch (e) {
+    alert("Invalid OTP or error starting ride.");
+  }
+};
+
+const completeRide = async () => {
+  const config = useRuntimeConfig();
+  try {
+    await $fetch(`${config.public.apiBase}/api/v1/rides/${activeRide.value.id}/complete`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${authStore.token}` }
+    });
+    activeRide.value = null;
+    alert("Ride completed!");
+  } catch (e) {
+    console.error(e);
+  }
 };
 
 const acceptRide = async () => {
-  // Call API to accept, then set activeRide
-  activeRide.value = newRequest.value;
+  const config = useRuntimeConfig();
+  try {
+    const data = await $fetch(`${config.public.apiBase}/api/v1/rides/${newRequest.value.ride_id}/accept`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${authStore.token}` }
+    });
+    activeRide.value = data;
+    newRequest.value = null;
+  } catch (e) {
+    alert("Could not accept ride: " + (e.data?.detail || "Unknown error"));
+  }
+};
+
+const rejectRide = () => {
   newRequest.value = null;
 };
 
-onMounted(async () => {
-  await fetchVehicle();
   setupWebSocket();
 
   if (process.client) {
@@ -157,9 +231,9 @@ onMounted(async () => {
       if (type === 'AUTO') iconClass = 'pi-truck';
       
       return L.divIcon({
-        html: `<div class="w-12 h-12 bg-indigo-600 rounded-2xl flex items-center justify-center border-4 border-white shadow-2xl rotate-45"><i class="pi ${iconClass} text-white text-xl -rotate-45"></i></div>`,
+        html: `<div class="w-5 h-5 bg-indigo-600 rounded-lg flex items-center justify-center border-white shadow-lg rotate-45"><i class="pi ${iconClass} text-white text-xl -rotate-45"></i></div>`,
         className: '',
-        iconSize: [48, 48]
+        iconSize: [10, 10]
       });
     };
 
